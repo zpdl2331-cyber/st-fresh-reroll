@@ -215,7 +215,7 @@ async function initSettingsUI() {
         try { data = await tryReq(false); } catch { data = await tryReq(true); }
         const msg = data?.isUpToDate
           ? "✅ 이미 최신 버전입니다!"
-          : "✅ 업데이트 완료! Ctrl+F5(강력 새로고침)를 눌러주세요.";
+          : "✅ 업데이트 완료! 새로고침해 주세요.";
         if (updStatus) updStatus.textContent = msg;
         toastr?.success?.(msg);
       } catch (err) {
