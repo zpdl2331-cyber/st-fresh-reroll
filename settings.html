@@ -1,0 +1,52 @@
+<div id="fresh_reroll_settings" class="inline-drawer">
+  <div class="inline-drawer-toggle inline-drawer-header">
+    <b>✨ 신선한 리롤 (Fresh Reroll)</b>
+    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+  </div>
+  <div class="inline-drawer-content">
+    <div class="fr-settings-box">
+      <div class="fr-status-pill" id="fr_status_pill">
+        대기 중 — 리롤할 때 자동으로 서버 캐시를 우회합니다.
+      </div>
+
+      <div class="fr-row">
+        <label for="fr_mode_select">작동 시점</label>
+        <select id="fr_mode_select" class="text_pole">
+          <option value="reroll">리롤(스와이프 · 재생성)할 때만 캐시 깨기 (추천)</option>
+          <option value="always">일반 전송 포함 매 턴마다 항상 캐시 깨기</option>
+          <option value="off">꺼짐 (사용 안 함)</option>
+        </select>
+        <p class="fr-desc">
+          "리롤할 때만"을 쓰면 평소 대화에선 API 캐시 할인을 그대로 받고, 리롤할 때만 캐시를 깨서 완전히 새로운 답장을 받아옵니다.
+        </p>
+      </div>
+
+      <div class="fr-row">
+        <label for="fr_position_select">캐시 깨기 방식</label>
+        <select id="fr_position_select" class="text_pole">
+          <option value="front">맨 앞 프롬프트에 시드 태그 넣기 (가장 확실함)</option>
+          <option value="both">맨 앞 + 맨 뒤 모두 다른 시드 넣기 (초강력)</option>
+        </select>
+        <p class="fr-desc">
+          보이지 않는 짧은 주석(<code>&lt;!-- fr:랜덤값 --&gt;</code>)을 앞부분에 넣어 AI 서버가 이전 기억(캐시)을 재사용하지 못하게 만듭니다.
+        </p>
+      </div>
+
+      <label class="fr-check-label">
+        <input type="checkbox" id="fr_boost_temp" />
+        <span>리롤할 때 창의성(Temperature) 살짝 올려서 다양하게 뽑기 (+0.08)</span>
+      </label>
+
+      <label class="fr-check-label">
+        <input type="checkbox" id="fr_show_toast" />
+        <span>캐시 우회 적용될 때마다 화면 위 알림(토스트) 띄우기</span>
+      </label>
+
+      <div class="fr-btn-row">
+        <button type="button" id="fr_force_next_btn" class="menu_button" title="다음 1번 전송(일반 전송 포함)에도 무조건 새 캐시로 보냅니다">
+          ⚡ 다음 1턴 무조건 새 시드로 보내기
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
