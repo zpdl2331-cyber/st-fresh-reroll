@@ -14,10 +14,9 @@ const DEFAULT_SETTINGS = {
   showToast: true,
 };
 
-let lastGenType = "normal";
-let lastGenAt = 0;
+let pendingMainBreak = null; // { type, expiresAt }
+let lastQuietAt = 0;
 let forceNextOnce = false;
-let appliedThisGen = false;
 let appliedCount = 0;
 let lastStatusText = "대기 중 — 리롤할 때 자동으로 서버 캐시를 우회합니다.";
 
@@ -42,13 +41,17 @@ function isRerollType(type) {
   return type === "swipe" || type === "regenerate";
 }
 
-function shouldBreakCache() {
+function shouldBreakCache(chatLen = 0) {
   const s = getSettings();
   if (forceNextOnce) return true;
   if (s.mode === "off") return false;
-  if (lastGenType === "quiet" && Date.now() - lastGenAt < 4000) return false;
-  if (s.mode === "always") return true;
-  return isRerollType(lastGenType) && Date.now() - lastGenAt < 10000;
+  // 직전 0.5초 이내에 quiet 백그라운드 호출이 시작됐고 메시지가 2개 이하인 확장 요청이면 스킵
+  if (Date.now() - lastQuietAt < 600 && chatLen > 0 && chatLen <= 2) return false;
+  if (pendingMainBreak && Date.now() <= pendingMainBreak.expiresAt) {
+    if (s.mode === "always") return true;
+    return isRerollType(pendingMainBreak.type);
+  }
+  return false;
 }
 
 function appendTagToMessage(msg, tag) {
@@ -83,7 +86,7 @@ function updateStatusUI() {
 }
 
 function recordApplied(nonce, boosted) {
-  appliedThisGen = true;
+  pendingMainBreak = null;
   forceNextOnce = false;
   appliedCount += 1;
   const now = new Date();
@@ -100,19 +103,20 @@ function recordApplied(nonce, boosted) {
 
 function onGenerationStarted(type, _options, dryRun) {
   if (dryRun) return;
-  lastGenType = String(type || "normal");
-  lastGenAt = Date.now();
-  appliedThisGen = false;
+  const t = String(type || "normal");
+  if (t === "quiet") {
+    lastQuietAt = Date.now();
+    return;
+  }
+  pendingMainBreak = { type: t, expiresAt: Date.now() + 20000 };
 }
 
 function onChatCompletionPromptReady(data) {
   try {
     if (!data || data.dryRun) return;
-    if (appliedThisGen) return;
-    if (!shouldBreakCache()) return;
-
     const chatArr = Array.isArray(data.chat) ? data.chat : null;
     if (!chatArr || chatArr.length === 0) return;
+    if (!shouldBreakCache(chatArr.length)) return;
 
     const s = getSettings();
     const nonce = makeNonce();
@@ -138,12 +142,10 @@ function onChatCompletionPromptReady(data) {
 
 function onAfterCombinePrompts(data) {
   try {
-    if (appliedThisGen) return;
-    if (!shouldBreakCache()) return;
+    if (!shouldBreakCache(10)) return;
     const nonce = makeNonce();
     const tag = `<!-- fr:${nonce} -->`;
     if (typeof data === "string") {
-      // string 파라미터는 참조 교체가 불가할 수 있어 object 케이스 우선 처리
       return;
     }
     if (data && typeof data.prompt === "string") {

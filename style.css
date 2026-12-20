@@ -46,3 +46,11 @@
   gap: 6px;
   flex-wrap: wrap;
 }
+
+#fr_force_next_btn {
+  width: 100%;
+  white-space: normal;
+  word-break: keep-all;
+  line-height: 1.35;
+  padding: 7px 10px;
+}
