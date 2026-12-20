@@ -133,7 +133,14 @@ function onChatCompletionPromptReady(data) {
 
     const s = getSettings();
     const nonce = makeNonce();
-    const okFront = appendTagToMessage(chatArr[0], `<!-- fr:${nonce} -->`);
+    let targetIdx = chatArr.findIndex((m) => m && typeof m.content === "string" && m.content.trim().length > 0);
+    if (targetIdx < 0) targetIdx = 0;
+    const okFront = appendTagToMessage(chatArr[targetIdx], `<!-- fr:${nonce} -->`);
+    console.log("[fresh-reroll] APPLIED", {
+      targetIdx,
+      nonce,
+      tail: String(chatArr[targetIdx]?.content || "").slice(-45),
+    });
 
     if (s.position === "both" && chatArr.length > 1) {
       appendTagToMessage(chatArr[chatArr.length - 1], `<!-- fr:${makeNonce()} -->`);
@@ -269,8 +276,7 @@ jQuery(async () => {
     eventSource.on(event_types.GENERATION_STARTED, onGenerationStarted);
   }
   if (event_types.CHAT_COMPLETION_PROMPT_READY) {
-    const reg = eventSource.makeFirst || eventSource.on;
-    reg.call(eventSource, event_types.CHAT_COMPLETION_PROMPT_READY, onChatCompletionPromptReady);
+    eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, onChatCompletionPromptReady);
   }
   if (event_types.GENERATE_AFTER_COMBINE_PROMPTS) {
     eventSource.on(event_types.GENERATE_AFTER_COMBINE_PROMPTS, onAfterCombinePrompts);
