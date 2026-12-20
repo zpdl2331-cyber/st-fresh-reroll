@@ -47,7 +47,8 @@
   flex-wrap: wrap;
 }
 
-#fr_force_next_btn {
+#fr_force_next_btn,
+#fr_update_btn {
   width: 100%;
   white-space: normal;
   word-break: keep-all;

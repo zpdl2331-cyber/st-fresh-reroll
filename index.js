@@ -1,6 +1,7 @@
 import { extension_settings } from "../../../extensions.js";
 import {
   saveSettingsDebounced,
+  getRequestHeaders,
   eventSource,
   event_types,
 } from "../../../../script.js";
@@ -102,6 +103,7 @@ function recordApplied(nonce, boosted) {
 }
 
 function onGenerationStarted(type, _options, dryRun) {
+  console.log("[fresh-reroll] GENERATION_STARTED", { type, dryRun });
   if (dryRun) return;
   const t = String(type || "normal");
   if (t === "quiet") {
@@ -113,8 +115,19 @@ function onGenerationStarted(type, _options, dryRun) {
 
 function onChatCompletionPromptReady(data) {
   try {
-    if (!data || data.dryRun) return;
-    const chatArr = Array.isArray(data.chat) ? data.chat : null;
+    console.log("[fresh-reroll] PROMPT_READY", {
+      dryRun: data?.dryRun,
+      chatLen: data?.chat?.length,
+      msgLen: data?.messages?.length,
+      pendingMainBreak,
+      forceNextOnce,
+    });
+    if (!data || data.dryRun === true) return;
+    const chatArr = Array.isArray(data.chat)
+      ? data.chat
+      : Array.isArray(data.messages)
+        ? data.messages
+        : null;
     if (!chatArr || chatArr.length === 0) return;
     if (!shouldBreakCache(chatArr.length)) return;
 
@@ -208,18 +221,56 @@ async function initSettingsUI() {
       }
     };
   }
+
+  const updBtn = document.getElementById("fr_update_btn");
+  const updStatus = document.getElementById("fr_update_status");
+  if (updBtn) {
+    updBtn.onclick = async () => {
+      if (updStatus) updStatus.textContent = "⏳ 업데이트 확인 중...";
+      const headers = getRequestHeaders();
+      const tryReq = async (global) => {
+        const res = await fetch("/api/extensions/update", {
+          method: "POST",
+          headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ extensionName: "st-fresh-reroll", global }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        return res.json();
+      };
+      try {
+        let data;
+        try { data = await tryReq(false); } catch { data = await tryReq(true); }
+        const msg = data?.isUpToDate
+          ? "✅ 이미 최신 버전입니다!"
+          : "✅ 업데이트 완료! Ctrl+F5(강력 새로고침)를 눌러주세요.";
+        if (updStatus) updStatus.textContent = msg;
+        toastr?.success?.(msg);
+      } catch (err) {
+        const msg = `업데이트 실패: ${err?.message || "오류"}`;
+        if (updStatus) updStatus.textContent = msg;
+        toastr?.error?.(msg);
+      }
+    };
+  }
   updateStatusUI();
 }
 
 jQuery(async () => {
+  console.log("[fresh-reroll] loaded v1.0.2");
   getSettings();
   await initSettingsUI();
 
+  if (event_types.MESSAGE_SWIPED) {
+    eventSource.on(event_types.MESSAGE_SWIPED, () => {
+      pendingMainBreak = { type: "swipe", expiresAt: Date.now() + 20000 };
+    });
+  }
   if (event_types.GENERATION_STARTED) {
     eventSource.on(event_types.GENERATION_STARTED, onGenerationStarted);
   }
   if (event_types.CHAT_COMPLETION_PROMPT_READY) {
-    eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, onChatCompletionPromptReady);
+    const reg = eventSource.makeFirst || eventSource.on;
+    reg.call(eventSource, event_types.CHAT_COMPLETION_PROMPT_READY, onChatCompletionPromptReady);
   }
   if (event_types.GENERATE_AFTER_COMBINE_PROMPTS) {
     eventSource.on(event_types.GENERATE_AFTER_COMBINE_PROMPTS, onAfterCombinePrompts);
