@@ -2,8 +2,6 @@ import { extension_settings } from "../../../extensions.js";
 import {
   saveSettingsDebounced,
   getRequestHeaders,
-  eventSource,
-  event_types,
 } from "../../../../script.js";
 
 const MODULE_NAME = "fresh_reroll";
@@ -15,8 +13,6 @@ const DEFAULT_SETTINGS = {
   showToast: true,
 };
 
-let pendingMainBreak = null; // { type, expiresAt }
-let lastQuietAt = 0;
 let forceNextOnce = false;
 let appliedCount = 0;
 let lastStatusText = "대기 중 — 리롤할 때 자동으로 서버 캐시를 우회합니다.";
@@ -42,19 +38,6 @@ function isRerollType(type) {
   return type === "swipe" || type === "regenerate";
 }
 
-function shouldBreakCache(chatLen = 0) {
-  const s = getSettings();
-  if (forceNextOnce) return true;
-  if (s.mode === "off") return false;
-  // 직전 0.5초 이내에 quiet 백그라운드 호출이 시작됐고 메시지가 2개 이하인 확장 요청이면 스킵
-  if (Date.now() - lastQuietAt < 600 && chatLen > 0 && chatLen <= 2) return false;
-  if (pendingMainBreak && Date.now() <= pendingMainBreak.expiresAt) {
-    if (s.mode === "always") return true;
-    return isRerollType(pendingMainBreak.type);
-  }
-  return false;
-}
-
 function appendTagToMessage(msg, tag) {
   if (!msg) return false;
   if (typeof msg.content === "string") {
@@ -75,9 +58,7 @@ function appendTagToMessage(msg, tag) {
 
 function updateStatusUI() {
   const pill = document.getElementById("fr_status_pill");
-  if (pill) {
-    pill.textContent = lastStatusText;
-  }
+  if (pill) pill.textContent = lastStatusText;
   const forceBtn = document.getElementById("fr_force_next_btn");
   if (forceBtn) {
     forceBtn.textContent = forceNextOnce
@@ -87,7 +68,6 @@ function updateStatusUI() {
 }
 
 function recordApplied(nonce, boosted) {
-  pendingMainBreak = null;
   forceNextOnce = false;
   appliedCount += 1;
   const now = new Date();
@@ -102,79 +82,66 @@ function recordApplied(nonce, boosted) {
   }
 }
 
-function onGenerationStarted(type, _options, dryRun) {
-  console.log("[fresh-reroll] GENERATION_STARTED", { type, dryRun });
-  if (dryRun) return;
-  const t = String(type || "normal");
-  if (t === "quiet") {
-    lastQuietAt = Date.now();
-    return;
-  }
-  pendingMainBreak = { type: t, expiresAt: Date.now() + 20000 };
-}
+function installFetchInterceptor() {
+  if (window.__frFetchPatched) return;
+  window.__frFetchPatched = true;
+  const origFetch = window.fetch.bind(window);
 
-function onChatCompletionPromptReady(data) {
-  try {
-    console.log("[fresh-reroll] PROMPT_READY", {
-      dryRun: data?.dryRun,
-      chatLen: data?.chat?.length,
-      msgLen: data?.messages?.length,
-      pendingMainBreak,
-      forceNextOnce,
-    });
-    if (!data || data.dryRun === true) return;
-    const chatArr = Array.isArray(data.chat)
-      ? data.chat
-      : Array.isArray(data.messages)
-        ? data.messages
-        : null;
-    if (!chatArr || chatArr.length === 0) return;
-    if (!shouldBreakCache(chatArr.length)) return;
+  window.fetch = async function (input, init) {
+    try {
+      const url = typeof input === "string" ? input : input?.url || "";
+      const method = String(init?.method || input?.method || "GET").toUpperCase();
+      if (
+        method === "POST" &&
+        typeof init?.body === "string" &&
+        (url.includes("/api/backends/chat-completions/generate") || url.includes("/api/backends/text-completions/generate"))
+      ) {
+        const s = getSettings();
+        if (s.mode !== "off" || forceNextOnce) {
+          const body = JSON.parse(init.body);
+          const reqType = String(body?.type || "");
+          const isQuiet = reqType === "quiet";
+          const isMainPrompt = Array.isArray(body?.messages) ? body.messages.length >= 3 : typeof body?.prompt === "string";
+          const shouldApply =
+            !isQuiet &&
+            (forceNextOnce ||
+              (s.mode === "always" && isMainPrompt) ||
+              (s.mode === "reroll" && isRerollType(reqType)));
 
-    const s = getSettings();
-    const nonce = makeNonce();
-    let targetIdx = chatArr.findIndex((m) => m && typeof m.content === "string" && m.content.trim().length > 0);
-    if (targetIdx < 0) targetIdx = 0;
-    const okFront = appendTagToMessage(chatArr[targetIdx], `<!-- fr:${nonce} -->`);
-    console.log("[fresh-reroll] APPLIED", {
-      targetIdx,
-      nonce,
-      tail: String(chatArr[targetIdx]?.content || "").slice(-45),
-    });
+          if (shouldApply) {
+            const nonce = makeNonce();
+            let applied = false;
+            let boosted = false;
 
-    if (s.position === "both" && chatArr.length > 1) {
-      appendTagToMessage(chatArr[chatArr.length - 1], `<!-- fr:${makeNonce()} -->`);
+            if (Array.isArray(body.messages) && body.messages.length > 0) {
+              let idx = body.messages.findIndex((m) => m && typeof m.content === "string" && m.content.trim().length > 0);
+              if (idx < 0) idx = 0;
+              applied = appendTagToMessage(body.messages[idx], `<!-- fr:${nonce} -->`);
+              if (s.position === "both" && body.messages.length > 1) {
+                appendTagToMessage(body.messages[body.messages.length - 1], `<!-- fr:${makeNonce()} -->`);
+              }
+            } else if (typeof body.prompt === "string") {
+              body.prompt = `<!-- fr:${nonce} -->\n${body.prompt}`;
+              applied = true;
+            }
+
+            if (applied && s.boostTemp && typeof body.temperature === "number" && Number.isFinite(body.temperature)) {
+              body.temperature = Math.min(2.0, Number((body.temperature + 0.08).toFixed(2)));
+              boosted = true;
+            }
+
+            if (applied) {
+              init = { ...init, body: JSON.stringify(body) };
+              recordApplied(nonce, boosted);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("[fresh-reroll] fetch hook error:", err);
     }
-
-    let boosted = false;
-    if (s.boostTemp && typeof data.temperature === "number" && Number.isFinite(data.temperature)) {
-      data.temperature = Math.min(2.0, Number((data.temperature + 0.08).toFixed(2)));
-      boosted = true;
-    }
-
-    if (okFront) {
-      recordApplied(nonce, boosted);
-    }
-  } catch (err) {
-    console.warn("[fresh-reroll] CHAT_COMPLETION_PROMPT_READY error:", err);
-  }
-}
-
-function onAfterCombinePrompts(data) {
-  try {
-    if (!shouldBreakCache(10)) return;
-    const nonce = makeNonce();
-    const tag = `<!-- fr:${nonce} -->`;
-    if (typeof data === "string") {
-      return;
-    }
-    if (data && typeof data.prompt === "string") {
-      data.prompt = `${tag}\n${data.prompt}`;
-      recordApplied(nonce, false);
-    }
-  } catch (err) {
-    console.warn("[fresh-reroll] GENERATE_AFTER_COMBINE_PROMPTS error:", err);
-  }
+    return origFetch(input, init);
+  };
 }
 
 async function initSettingsUI() {
@@ -190,6 +157,8 @@ async function initSettingsUI() {
   const tempEl = document.getElementById("fr_boost_temp");
   const toastEl = document.getElementById("fr_show_toast");
   const forceBtn = document.getElementById("fr_force_next_btn");
+  const updBtn = document.getElementById("fr_update_btn");
+  const updStatus = document.getElementById("fr_update_status");
 
   if (modeEl) {
     modeEl.value = s.mode;
@@ -228,9 +197,6 @@ async function initSettingsUI() {
       }
     };
   }
-
-  const updBtn = document.getElementById("fr_update_btn");
-  const updStatus = document.getElementById("fr_update_status");
   if (updBtn) {
     updBtn.onclick = async () => {
       if (updStatus) updStatus.textContent = "⏳ 업데이트 확인 중...";
@@ -263,22 +229,8 @@ async function initSettingsUI() {
 }
 
 jQuery(async () => {
-  console.log("[fresh-reroll] loaded v1.0.2");
+  console.log("[fresh-reroll] loaded v1.1.0 (fetch hook)");
   getSettings();
+  installFetchInterceptor();
   await initSettingsUI();
-
-  if (event_types.MESSAGE_SWIPED) {
-    eventSource.on(event_types.MESSAGE_SWIPED, () => {
-      pendingMainBreak = { type: "swipe", expiresAt: Date.now() + 20000 };
-    });
-  }
-  if (event_types.GENERATION_STARTED) {
-    eventSource.on(event_types.GENERATION_STARTED, onGenerationStarted);
-  }
-  if (event_types.CHAT_COMPLETION_PROMPT_READY) {
-    eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, onChatCompletionPromptReady);
-  }
-  if (event_types.GENERATE_AFTER_COMBINE_PROMPTS) {
-    eventSource.on(event_types.GENERATE_AFTER_COMBINE_PROMPTS, onAfterCombinePrompts);
-  }
 });
