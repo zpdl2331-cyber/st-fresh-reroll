@@ -24,11 +24,11 @@
       <div class="fr-row">
         <label for="fr_position_select">캐시 깨기 방식</label>
         <select id="fr_position_select" class="text_pole">
-          <option value="front">맨 앞 프롬프트에 시드 태그 넣기 (가장 확실함)</option>
-          <option value="both">맨 앞 + 맨 뒤 모두 다른 시드 넣기 (초강력)</option>
+          <option value="front">맨 앞 프롬프트에만 넣기 (기본 · 가장 깔끔함)</option>
+          <option value="both">맨 앞 + 맨 뒤 모두 넣기 (앞부분을 자르는 프록시용)</option>
         </select>
         <p class="fr-desc">
-          보이지 않는 짧은 주석(<code>&lt;!-- fr:랜덤값 --&gt;</code>)을 앞부분에 넣어 AI 서버가 이전 기억(캐시)을 재사용하지 못하게 만듭니다.
+          보이지 않는 짧은 주석(<code>&lt;!-- fr:랜덤값 --&gt;</code>)을 맨 앞에 넣어 서버 캐시를 깹니다. 맨 앞만 바꿔도 캐시는 100% 깨지므로 기본 옵션을 추천해요!
         </p>
       </div>
 
